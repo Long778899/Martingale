@@ -105,16 +105,29 @@ export default function Home() {
 
                         // Calculate Net Worth: Capital + (Position * Close)
                         const currentEquity = result.capital + (result.position * newKline.close);
+
+                        // Use WALL CLOCK time (Date.now()) for equity curve to show real-time changes
+                        // even if the candle (3d) itself hasn't closed/changed its start time.
+                        const now = Math.floor(Date.now() / 1000);
+
                         setEquityCurve(prev => {
-                            // Only add point if time changed or it's the first one
+                            // Only add point if time changed (resolution: 1 second or whatever tick rate is)
                             const lastPoint = prev[prev.length - 1];
-                            if (!lastPoint || lastPoint.time !== (newKline.time as number)) {
-                                return [...prev, { time: newKline.time as number, value: currentEquity }];
-                            }
-                            // Update last point
-                            const updated = [...prev];
-                            updated[updated.length - 1] = { time: newKline.time as number, value: currentEquity };
-                            return updated;
+
+                            // If last point was less than 60s ago, just update it (to avoid spamming points every second)
+                            // OR if user wants "minute by minute", we append every minute.
+                            // For smoothness, let's append if > 1s diff? No, too much data.
+                            // Let's update the TIP if same minute, append if new minute.
+
+                            // Strategy: Append if 'now' > lastPoint.time + 60 (approx 1 min resolution)
+                            // But for "Real-time" feel, maybe 10s is better?
+                            // Let's use 10s resolution.
+                            return [...prev, { time: now, value: currentEquity }];
+
+                            // Actually, charts handle thousands of points fine. Let's just append everything for now
+                            // and let StatsCharts aggregate.
+                            // BUT, StatsCharts uses 'time' to group.
+                            // If we pass raw seconds, it will be fine.
                         });
                     }
 
@@ -131,9 +144,10 @@ export default function Home() {
                     setTrades(result.trades);
                     setActiveOrders(result.activeOrders);
 
-                    // Append Equity
+                    // Append Equity (Wall Clock)
                     const currentEquity = result.capital + (result.position * newKline.close);
-                    setEquityCurve(prev => [...prev, { time: newKline.time as number, value: currentEquity }]);
+                    const now = Math.floor(Date.now() / 1000);
+                    setEquityCurve(prev => [...prev, { time: now, value: currentEquity }]);
                 }
 
                 return [...prev, newKline];
