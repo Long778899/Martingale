@@ -70,14 +70,43 @@ export default function Home() {
         priceDeviation: 1.0, // 1%
     });
 
+    // Load State from LocalStorage on Mount
     useEffect(() => {
         setMounted(true);
+        const storedState = localStorage.getItem('gridState');
+
+        let restoredEngine: GridStrategy | null = null;
+
+        if (storedState) {
+            try {
+                const parsed = JSON.parse(storedState);
+                if (parsed) {
+                    // Restore Engine
+                    const engine = new GridStrategy(parsed.engine.params);
+                    engine.fromJSON(parsed.engine);
+                    restoredEngine = engine;
+
+                    setGridEngine(engine);
+                    setTrades(parsed.trades || []);
+                    setEquityCurve(parsed.equityCurve || []);
+                    setIsRunning(parsed.engine.running);
+                    setActiveOrders(parsed.engine.activeOrders);
+                    console.log('Restored Grid State:', parsed);
+                }
+            } catch (e) {
+                console.error("Failed to restore state", e);
+            }
+        }
+
         const loadData = async () => {
+            // ... data loading matches existing logic
             setLoading(true);
             try {
-                // Fetch 3D data instead of 1H
                 const data = await fetchKlines('BTCUSDT', '3d', 1000);
                 setKlines(data);
+
+                // If we restored an engine, we might want to "catch up" or at least set initial processing?
+                // Actually, engine state is restored. update() loop will handle next tick.
             } catch (e) {
                 console.error("Failed to fetch initial data", e);
             }
@@ -85,6 +114,20 @@ export default function Home() {
         };
         loadData();
     }, []);
+
+    // Save State on Updates (Throttle this? Or just save on key updates)
+    useEffect(() => {
+        if (!mounted || !gridEngine) return;
+
+        // Save minimal state required to resume
+        const stateToSave = {
+            engine: gridEngine.toJSON(),
+            trades: trades,
+            equityCurve: equityCurve
+        };
+
+        localStorage.setItem('gridState', JSON.stringify(stateToSave));
+    }, [gridEngine, trades, equityCurve, mounted]);
 
     // Real-time WebSocket Updates
     const { isConnected, usingPolling } = useBinanceWebSocket('BTCUSDT', '3d', (newKline) => {
@@ -111,23 +154,26 @@ export default function Home() {
                         const now = Math.floor(Date.now() / 1000);
 
                         setEquityCurve(prev => {
-                            // Only add point if time changed (resolution: 1 second or whatever tick rate is)
+                            // Sliding Window Logic: Max ~300 points (User requested limit, e.g. 30, but 300 gives better history while staying light)
+                            // User example was "30", we can try 100 for a balance.
+                            const MAX_POINTS = 300;
+
+                            // Strategy: Append if > 10s from last point
                             const lastPoint = prev[prev.length - 1];
+                            // Only update if time advanced (resolution 1s)
+                            if (lastPoint && lastPoint.time === now) {
+                                // Update existing point
+                                const updated = [...prev];
+                                updated[updated.length - 1] = { time: now, value: currentEquity };
+                                return updated;
+                            }
 
-                            // If last point was less than 60s ago, just update it (to avoid spamming points every second)
-                            // OR if user wants "minute by minute", we append every minute.
-                            // For smoothness, let's append if > 1s diff? No, too much data.
-                            // Let's update the TIP if same minute, append if new minute.
-
-                            // Strategy: Append if 'now' > lastPoint.time + 60 (approx 1 min resolution)
-                            // But for "Real-time" feel, maybe 10s is better?
-                            // Let's use 10s resolution.
-                            return [...prev, { time: now, value: currentEquity }];
-
-                            // Actually, charts handle thousands of points fine. Let's just append everything for now
-                            // and let StatsCharts aggregate.
-                            // BUT, StatsCharts uses 'time' to group.
-                            // If we pass raw seconds, it will be fine.
+                            const newCurve = [...prev, { time: now, value: currentEquity }];
+                            if (newCurve.length > MAX_POINTS) {
+                                // Remove oldest (Shift)
+                                return newCurve.slice(newCurve.length - MAX_POINTS);
+                            }
+                            return newCurve;
                         });
                     }
 
@@ -147,7 +193,15 @@ export default function Home() {
                     // Append Equity (Wall Clock)
                     const currentEquity = result.capital + (result.position * newKline.close);
                     const now = Math.floor(Date.now() / 1000);
-                    setEquityCurve(prev => [...prev, { time: now, value: currentEquity }]);
+                    setEquityCurve(prev => {
+                        // Copy same sliding logic here for consistency
+                        const MAX_POINTS = 300;
+                        const newCurve = [...prev, { time: now, value: currentEquity }];
+                        if (newCurve.length > MAX_POINTS) {
+                            return newCurve.slice(newCurve.length - MAX_POINTS);
+                        }
+                        return newCurve;
+                    });
                 }
 
                 return [...prev, newKline];

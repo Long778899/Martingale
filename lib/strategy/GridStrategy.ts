@@ -266,4 +266,31 @@ export class GridStrategy {
             }
         };
     }
+
+    public toJSON() {
+        return {
+            params: this.params,
+            activeOrders: this.activeOrders,
+            trades: this.trades,
+            currentCapital: this.currentCapital,
+            currentPosition: this.currentPosition,
+            averagePrice: this.averagePrice,
+            running: this.running,
+            tradeIdCounter: this.tradeIdCounter,
+            realizedProfit: this.realizedProfit
+        };
+    }
+
+    public fromJSON(json: any) {
+        if (!json) return;
+        this.params = json.params || this.params;
+        this.activeOrders = json.activeOrders || [];
+        this.trades = json.trades || [];
+        this.currentCapital = json.currentCapital ?? this.params.initialCapital;
+        this.currentPosition = json.currentPosition || 0;
+        this.averagePrice = json.averagePrice || 0;
+        this.running = json.running || false;
+        this.tradeIdCounter = json.tradeIdCounter || 1;
+        this.realizedProfit = json.realizedProfit || 0;
+    }
 }
